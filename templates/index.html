@@ -62,15 +62,6 @@
       <img id="streamView" src="/video_feed" alt="Detection stream">
     </section>
 
-    <section class="panel terminal">
-      <h2>Terminal Commands</h2>
-      <p class="hint">Runs commands in the project directory while the stream is active.</p>
-      <textarea id="commandInput" rows="4" placeholder="Example: python --version"></textarea>
-      <div class="row">
-        <button id="runCmdBtn" class="button secondary" type="button">Run Command</button>
-      </div>
-      <pre id="commandOutput">No command executed.</pre>
-    </section>
   </main>
 
   <script>
@@ -87,9 +78,6 @@
     const engineStatus = document.getElementById('engineStatus');
     const engineBackend = document.getElementById('engineBackend');
     const engineMessage = document.getElementById('engineMessage');
-    const runCmdBtn = document.getElementById('runCmdBtn');
-    const commandInput = document.getElementById('commandInput');
-    const commandOutput = document.getElementById('commandOutput');
     const streamView = document.getElementById('streamView');
 
     let uploadedPath = null;
@@ -167,30 +155,6 @@
     stopBtn.addEventListener('click', async () => {
       await fetch('/api/stop', { method: 'POST' });
       await refreshStatus();
-    });
-
-    runCmdBtn.addEventListener('click', async () => {
-      const command = commandInput.value.trim();
-      if (!command) {
-        commandOutput.textContent = 'Type a command first.';
-        return;
-      }
-
-      commandOutput.textContent = 'Running command...';
-      const response = await fetch('/api/terminal/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command, timeout: 60 }),
-      });
-      const data = await response.json();
-
-      if (!data.ok) {
-        commandOutput.textContent = data.error || 'Command failed to run.';
-        return;
-      }
-
-      commandOutput.textContent =
-        `Exit code: ${data.returncode}\n\nSTDOUT:\n${data.stdout || '(empty)'}\n\nSTDERR:\n${data.stderr || '(empty)'}`;
     });
 
     async function refreshStatus() {
