@@ -1,8 +1,7 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
-import platform
-import subprocess
+import secrets
 import threading
 import time
 import uuid
@@ -12,6 +11,8 @@ from typing import Any
 import cv2
 import mediapipe as mp
 from flask import Flask, Response, jsonify, render_template, request
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.utils import secure_filename
 
 from bytetrack_tracker import ByteTrackerWrapper
 from interaction_detector import InteractionDetector
@@ -25,8 +26,19 @@ from unified_detector import UnifiedDetector
 
 
 WORKSPACE_DIR = Path(__file__).resolve().parent
-UPLOAD_DIR = WORKSPACE_DIR / "uploads"
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(WORKSPACE_DIR / "uploads"))).resolve()
 UPLOAD_DIR.mkdir(exist_ok=True)
+
+ALLOWED_UPLOAD_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm"}
+MAX_UPLOAD_SIZE_BYTES = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(250 * 1024 * 1024)))
+AUTH_ENABLED = os.getenv("AUTH_ENABLED", "true").lower() not in {"0", "false", "off", "no"}
+AUTH_USERNAME = os.getenv("APP_AUTH_USERNAME", "").strip()
+AUTH_PASSWORD = os.getenv("APP_AUTH_PASSWORD", "").strip()
+
+if AUTH_ENABLED and not AUTH_USERNAME:
+    raise RuntimeError("APP_AUTH_USERNAME must be set when AUTH_ENABLED=true")
+if AUTH_ENABLED and not AUTH_PASSWORD:
+    raise RuntimeError("APP_AUTH_PASSWORD must be set when AUTH_ENABLED=true")
 
 
 class VideoEngine:
@@ -268,7 +280,39 @@ class VideoEngine:
 
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE_BYTES
+app.config["SECRET_KEY"] = os.getenv("FLASK_SECRET_KEY", "").strip() or f"dev-{uuid.uuid4().hex}"
+
 engine = VideoEngine()
+
+
+def _unauthorized_response() -> Response:
+    if request.path.startswith("/api/") or request.is_json:
+        return jsonify({"ok": False, "error": "Authentication required"}), 401, {
+            "WWW-Authenticate": 'Basic realm="Pose Behavior Monitor"'
+        }
+    return Response(
+        "Authentication required",
+        401,
+        headers={"WWW-Authenticate": 'Basic realm="Pose Behavior Monitor"'},
+    )
+
+
+@app.before_request
+def enforce_auth() -> None | Response:
+    if request.method == "OPTIONS":
+        return None
+    if not AUTH_ENABLED:
+        return None
+
+    auth = request.authorization
+    if auth is None:
+        return _unauthorized_response()
+
+    if not secrets.compare_digest(auth.username, AUTH_USERNAME) or not secrets.compare_digest(
+        auth.password, AUTH_PASSWORD
+    ):
+        return _unauthorized_response()
 
 
 @app.get("/")
@@ -287,7 +331,20 @@ def upload_video():
     if file is None or file.filename is None or file.filename.strip() == "":
         return jsonify({"ok": False, "error": "No video uploaded"}), 400
 
-    suffix = Path(file.filename).suffix or ".mp4"
+    filename = secure_filename(file.filename)
+    if not filename:
+        return jsonify({"ok": False, "error": "Invalid file name"}), 400
+
+    suffix = Path(filename).suffix.lower()
+    if suffix not in ALLOWED_UPLOAD_EXTENSIONS:
+        return jsonify({"ok": False, "error": "Unsupported file type"}), 400
+
+    file.stream.seek(0, os.SEEK_END)
+    file_size = file.stream.tell()
+    file.stream.seek(0)
+    if file_size > MAX_UPLOAD_SIZE_BYTES:
+        return jsonify({"ok": False, "error": "File is too large"}), 400
+
     safe_name = f"{uuid.uuid4().hex}{suffix}"
     path = UPLOAD_DIR / safe_name
     file.save(path)
@@ -309,38 +366,6 @@ def start_stream():
 def stop_stream():
     engine.stop()
     return jsonify({"ok": True, "status": engine.get_status()})
-
-
-@app.post("/api/terminal/run")
-def run_terminal_command():
-    payload = request.get_json(silent=True) or {}
-    command = str(payload.get("command", "")).strip()
-    timeout = int(payload.get("timeout", 30))
-
-    if not command:
-        return jsonify({"ok": False, "error": "Command is empty"}), 400
-
-    if platform.system().lower().startswith("win"):
-        shell_cmd = ["powershell", "-NoProfile", "-Command", command]
-    else:
-        shell_cmd = ["/bin/sh", "-c", command]
-
-    completed = subprocess.run(
-        shell_cmd,
-        cwd=str(WORKSPACE_DIR),
-        capture_output=True,
-        text=True,
-        timeout=max(1, min(timeout, 120)),
-    )
-
-    return jsonify(
-        {
-            "ok": True,
-            "returncode": completed.returncode,
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
-        }
-    )
 
 
 @app.get("/video_feed")
@@ -370,5 +395,10 @@ def video_feed():
     )
 
 
+@app.errorhandler(RequestEntityTooLarge)
+def handle_request_entity_too_large(_: Exception):
+    return jsonify({"ok": False, "error": "File is too large"}), 413
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=False, threaded=True)

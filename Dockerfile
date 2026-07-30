@@ -22,4 +22,4 @@ COPY . .
 
 EXPOSE 5000
 
-CMD ["python", "web_app.py"]
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "web_app:app"]

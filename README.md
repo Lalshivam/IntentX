@@ -98,10 +98,17 @@ Press `q` or `Esc` to quit.
 
 ## 4) Run Web Interface
 
-Start the web server:
+Set authentication credentials before starting the server:
 
 ```powershell
-python web_app.py
+$env:APP_AUTH_USERNAME = "admin"
+$env:APP_AUTH_PASSWORD = "change-me"
+```
+
+Start the web server with the production entrypoint:
+
+```powershell
+gunicorn --config gunicorn.conf.py web_app:app
 ```
 
 Open your browser at:
@@ -114,9 +121,7 @@ Web features:
 
 - Select live webcam or upload a recorded video.
 - Start and stop the detection stream from the UI.
-- Run terminal commands in parallel from the web terminal panel.
-
-This web mode runs independently from your shell, so you can also execute commands in your regular terminal while the stream is running.
+- Uploads are validated for file type and size before being stored.
 
 ## 5) Docker Deployment
 
@@ -129,7 +134,7 @@ docker build -t pose-monitor-web .
 Run container:
 
 ```powershell
-docker run --rm -p 5000:5000 pose-monitor-web
+docker run --rm -e APP_AUTH_USERNAME=admin -e APP_AUTH_PASSWORD=change-me -p 5000:5000 pose-monitor-web
 ```
 
 Then open:
@@ -142,6 +147,7 @@ Notes:
 
 - Uploaded videos are stored in `uploads/` inside the container runtime.
 - Webcam passthrough in Docker is OS-dependent; recorded video mode is the most portable in containers.
+- The app is intended to run behind a reverse proxy such as Nginx or a cloud ingress layer.
 
 ## Notes
 
