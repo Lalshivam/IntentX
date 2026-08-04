@@ -1,10 +1,7 @@
 med_venv
 futureScope.txt
-<<<<<<< HEAD
-
 CONTEXT.md
 HLD_ShopliftGuard_Platform.md
-=======
-.env
-uploads/
->>>>>>> agents/end-to-end-scalability-roadmap
+
+__pycache__/
+*.py[cod]
